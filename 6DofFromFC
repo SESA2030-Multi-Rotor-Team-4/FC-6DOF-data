@@ -1,0 +1,97 @@
+/*
+  MSP Data Reader (Serial Monitor Version)
+  
+  WIRING:
+  - FC TX  ---> Arduino Pin 2 (Soft RX)
+  - FC RX  <--- Arduino Pin 3 (Soft TX) [Use Voltage Divider!]
+  - FC GND <--- Arduino GND
+*/
+
+#include <SoftwareSerial.h>
+
+// Create a virtual serial port on Pins 2 and 3
+// RX = Pin 2, TX = Pin 3
+SoftwareSerial droneSerial(2, 3); 
+
+// MSP Request for Attitude (Command 108)
+byte msp_req_attitude[] = {0x24, 0x4D, 0x3C, 0x00, 0x6C, 0x6C};
+
+int16_t roll, pitch, yaw;
+
+void setup() {
+  // 1. Open connection to Computer (Serial Monitor)
+  Serial.begin(115200); 
+  Serial.println("Arduino Ready. Connecting to Drone...");
+
+  // 2. Open connection to Drone (Virtual Port)
+  // Note: SoftwareSerial at 115200 can be a bit unstable. 
+  // If this fails, try lowering FC baud rate to 57600 in Cleanflight.
+  droneSerial.begin(115200); 
+}
+
+void loop() {
+  // Ask for data 10 times a second
+  requestMSPData();
+  delay(100); 
+}
+
+void requestMSPData() {
+  // --- Step 1: Clear the Buffer ---
+  // If there is old garbage data, throw it away so we start fresh
+  while (droneSerial.available()) {
+    droneSerial.read();
+  }
+
+  // --- Step 2: Send Request to Drone ---
+  droneSerial.write(msp_req_attitude, 6);
+
+  // --- Step 3: Wait for Reply ---
+  unsigned long timeout = millis();
+  while (droneSerial.available() < 12) {
+    if (millis() - timeout > 100) {
+      Serial.println("Timeout: No reply from Drone.");
+      return; 
+    }
+  }
+
+  // --- Step 4: Parse the Header ---
+  byte header[3];
+  header[0] = droneSerial.read(); // $
+  header[1] = droneSerial.read(); // M
+  header[2] = droneSerial.read(); // > 
+
+  if (header[0] != '$' || header[1] != 'M' || header[2] != '>') {
+    Serial.println("Error: Sync failed (Bad Header)");
+    return;
+  }
+
+  byte size = droneSerial.read(); // 6
+  byte cmd = droneSerial.read();  // 108
+
+  // --- Step 5: Read the Angles ---
+  // Roll
+  byte r_low = droneSerial.read();
+  byte r_high = droneSerial.read();
+  roll = (r_high << 8) | r_low;
+
+  // Pitch
+  byte p_low = droneSerial.read();
+  byte p_high = droneSerial.read();
+  pitch = (p_high << 8) | p_low;
+
+  // Yaw
+  byte y_low = droneSerial.read();
+  byte y_high = droneSerial.read();
+  yaw = (y_high << 8) | y_low;
+
+  // Cleanup Checksum
+  byte crc = droneSerial.read();
+
+  // --- Step 6: Print to Screen ---
+  Serial.print("Roll: ");
+  Serial.print(roll / 10.0);
+  Serial.print("\t Pitch: ");
+  Serial.print(pitch / 10.0);
+  Serial.print("\t Yaw: ");
+  Serial.println(yaw);
+}
